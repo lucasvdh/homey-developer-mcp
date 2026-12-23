@@ -20,7 +20,7 @@ The JWT expires; `AthomApi` reads `exp` from its payload and requests a new one 
 | `GET /app/me` | The account's own apps |
 | `GET /org`, `GET /org/{orgId}` | Developer Organizations and their apps (as ids or full objects) |
 | `GET /app/{appId}` | An organization app that is listed only by id |
-| `GET /app/{appId}/build` | Builds, with `crashes` and `installs` per build |
+| `GET /app/{appId}/build` | Builds, with `crashes` (without diagnostic reports) and `installs` per build |
 | `GET /app/{appId}/build/{buildId}/crash` | Crashes, unhandled rejections and diagnostic reports |
 | `GET /app/{appId}/install/stats` | Installs per day |
 | `GET /app/{appId}/drivers/stats` | Installs per driver per day |
@@ -42,7 +42,7 @@ The channel values come from the developer site's bundle (`handlePublishToTest` 
 
 From the developer site's bundle: `waiting_for_files` → `processing` (or `processing_failed`) → `draft` → `test` → `in_review` → `reviewed_approved` or `reviewed_rejected` → `live` → `superseded`. The developer site shows `stateMeta` as the reason when processing failed. The site polls the AI review every 30 seconds while a build page is open.
 
-A build's `crashes` count includes diagnostic reports, so a build with 0 has neither.
+A build's `crashes` count does not include diagnostic reports: a build with `crashes: 0` can still return reports from its crash endpoint.
 
 ## The crash endpoint
 
@@ -66,19 +66,19 @@ Sent by a user with *Create diagnostics report* in the app's settings. Always `c
 
 ```text
 Note: this log has been manually submitted by a user.
-Log ID: <uuid>
+    Log ID: <uuid>
 
-User Message:
-<what the user typed, may span lines or be empty>
+    User Message:
+    <what the user typed, may span lines and contain blank lines and other ids>
 
----- stdout ----
-<the app's stdout>
+    stdout:
+    <the app's stdout>
 
----- stderr ----
-<the app's stderr>
+    stderr:
+    <the app's stderr, or n/a>
 ```
 
-The Log ID is the one the user is shown and the one in the report e-mail. `parseDiagnosticReport` copes with a missing stdout or stderr section.
+The Log ID is the one the user is shown and the one in the report e-mail. `parseDiagnosticReport` takes it from above the user message, also accepts `---- stdout ----` and `---- stderr ----` as section headers, treats `n/a` as empty and copes with a missing section.
 
 ### Unhandled rejection
 

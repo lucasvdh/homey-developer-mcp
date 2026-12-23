@@ -376,7 +376,7 @@ retry. Add a retry with backoff in drivers/thermostat/device.js. <span class="di
         <table class="tools">
           <thead><tr><th>Tool</th><th>Returns</th></tr></thead>
           <tbody>
-            <tr><td><code>list_apps</code></td><td>Your apps: live and test version, installs, rating, crashes.</td></tr>
+            <tr><td><code>list_apps</code></td><td>Your apps: live and test version, installs, rating, crashes (without diagnostic reports).</td></tr>
             <tr><td><code>list_builds</code><span class="args">appId, limit?</span></td><td>Builds of an app, newest first: state, installs, crashes.</td></tr>
             <tr><td><code>get_crashes</code><span class="args">appId, builds?, buildId?, kind?, limit?</span></td><td>Crashes and unhandled rejections, grouped by error and the line in your code that caused them.</td></tr>
             <tr><td><code>list_diagnostic_reports</code><span class="args">appId, builds?, buildId?</span></td><td>Reports users sent from your app's settings: Log ID, their message, start of stderr.</td></tr>
@@ -407,7 +407,7 @@ retry. Add a retry with backoff in drivers/thermostat/device.js. <span class="di
       <p>The server exchanges your token for an apps API token, like the Homey CLI does, and reads from <code>apps-api.athom.com</code>.</p>
       <p>Athom returns crashes, unhandled rejections and diagnostic reports from the same endpoint. The server tells them apart by their first line, and splits diagnostic reports into Log ID, message, stdout and stderr.</p>
       <p>Homey counts an error that contains a device id separately for every device. <code>get_crashes</code> merges those by error message and the first line of your own code in the stack.</p>
-      <p>Crashes and reports belong to the build the user ran. The tools search your 5 newest builds; pass <code>builds</code> or <code>buildId</code> to go further back.</p>
+      <p>Crashes and reports belong to the build the user ran. Listings search your 5 newest builds; pass <code>builds</code> or <code>buildId</code> to go further back. Looking up one report searches 20.</p>
 
       <h3>Waiting for a build</h3>
       <p>The server can't send notifications. In Claude Code, use <code>/loop</code> to call <code>get_build_status</code> periodically. For notifications on your phone, use the build triggers of <a href="https://homey.app/a/codes.lucasvdh.developer-tools">App Insights for Developers</a> on your Homey.</p>
