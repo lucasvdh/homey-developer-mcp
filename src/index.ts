@@ -3,7 +3,8 @@ import {McpServer} from '@modelcontextprotocol/sdk/server/mcp.js';
 import {StdioServerTransport} from '@modelcontextprotocol/sdk/server/stdio.js';
 import {z} from 'zod';
 import AthomApi, {AppData, BuildSummary} from './AthomApi';
-import {BuildCrash, classify, groupCrashes, parseDiagnosticReport} from './crashes';
+import {BuildCrashes, fetchBuildCrashes} from './builds';
+import {diagnosticReports, groupCrashes} from './crashes';
 
 const token = process.env.HOMEY_PAT?.trim();
 if (!token) {
@@ -45,24 +46,24 @@ async function recentBuilds(appId: string, limit: number, buildId?: number): Pro
   return builds.slice(0, limit);
 }
 
-async function crashesOf(appId: string, builds: BuildSummary[]): Promise<BuildCrash[]> {
-  const perBuild = await Promise.all(builds.map(async (build) => {
-    // Skip the request for builds that never crashed or got a report.
-    if (build.crashes === 0) return [];
-    const crashes = await api.getBuildCrashes(appId, build.id);
-    return crashes.map((crash) => ({...crash, buildId: build.id, version: build.version}));
-  }));
-  return perBuild.flat();
+function crashesOf(appId: string, builds: BuildSummary[]): Promise<BuildCrashes> {
+  return fetchBuildCrashes(builds, (buildId) => api.getBuildCrashes(appId, buildId));
+}
+
+/** Which builds a listing covers, and which failed to load. */
+function coverage({searchedBuilds, failures}: BuildCrashes) {
+  return {searchedBuilds, ...(failures.length ? {failures} : {})};
 }
 
 const appId = z.string().describe('App id, e.g. "com.example.myapp"');
 const builds = z.number().int().min(1).max(50).optional()
-    .describe('How many of the newest builds to look at (default 5). Reports land on the build the user was running.');
+    .describe('How many of the newest builds to look at (default 5). Crashes and reports land on the build the user was running.');
 const buildId = z.number().int().optional().describe('Only this build');
 
 server.registerTool('list_apps', {
   title: 'List my Homey apps',
-  description: 'The apps of the account and its Developer Organizations, with live/test version, installs and crash counts.',
+  description: 'The apps of the account and its Developer Organizations, with live/test version, installs and crash counts '
+      + '(which leave out diagnostic reports).',
   inputSchema: {},
 }, () => run(async () => {
   const {apps, failures} = await api.getAppsWithFailures();
@@ -82,7 +83,7 @@ server.registerTool('list_apps', {
 
 server.registerTool('list_builds', {
   title: 'List builds of an app',
-  description: 'Builds of one app, newest first, with version, state, installs and crash count (crashes include diagnostic reports).',
+  description: 'Builds of one app, newest first, with version, state, installs and crash count (the crash count leaves out diagnostic reports).',
   inputSchema: {appId, limit: z.number().int().min(1).max(200).optional().describe('Default 20')},
 }, ({appId, limit}) => run(async () => recentBuilds(appId, limit ?? 20)));
 
@@ -99,9 +100,9 @@ server.registerTool('get_crashes', {
     limit: z.number().int().min(1).max(100).optional().describe('Max groups (default 20)'),
   },
 }, ({appId, builds: n, buildId, kind, limit}) => run(async () => {
-  const groups = groupCrashes(await crashesOf(appId, await recentBuilds(appId, n ?? 5, buildId)))
-      .filter((group) => !kind || group.kind === kind);
-  return {totalGroups: groups.length, groups: groups.slice(0, limit ?? 20)};
+  const loaded = await crashesOf(appId, await recentBuilds(appId, n ?? 5, buildId));
+  const groups = groupCrashes(loaded.crashes).filter((group) => !kind || group.kind === kind);
+  return {...coverage(loaded), totalGroups: groups.length, groups: groups.slice(0, limit ?? 20)};
 }));
 
 server.registerTool('list_diagnostic_reports', {
@@ -110,23 +111,20 @@ server.registerTool('list_diagnostic_reports', {
       + 'with their message and a preview of stderr. Use get_diagnostic_report for the full log.',
   inputSchema: {appId, builds, buildId},
 }, ({appId, builds: n, buildId}) => run(async () => {
-  const crashes = await crashesOf(appId, await recentBuilds(appId, n ?? 5, buildId));
-  return crashes
-      .filter((crash) => classify(crash.stack) === 'diagnostic_report')
-      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-      .map((crash) => {
-        const report = parseDiagnosticReport(crash.stack)!;
-        return {
-          logId: report.logId,
-          build: crash.buildId,
-          version: crash.version,
-          homeyVersion: crash.homeyVersion,
-          createdAt: crash.createdAt,
-          userMessage: report.userMessage,
-          stdoutLines: report.stdout ? report.stdout.split('\n').length : 0,
-          stderrPreview: report.stderr.split('\n').slice(0, 5).join('\n'),
-        };
-      });
+  const loaded = await crashesOf(appId, await recentBuilds(appId, n ?? 5, buildId));
+  return {
+    ...coverage(loaded),
+    reports: diagnosticReports(loaded.crashes).map(({report, ...crash}) => ({
+      logId: report.logId,
+      build: crash.buildId,
+      version: crash.version,
+      homeyVersion: crash.homeyVersion,
+      createdAt: crash.createdAt,
+      userMessage: report.userMessage,
+      stdoutLines: report.stdout ? report.stdout.split('\n').length : 0,
+      stderrPreview: report.stderr.split('\n').slice(0, 5).join('\n'),
+    })),
+  };
 }));
 
 server.registerTool('get_diagnostic_report', {
@@ -138,13 +136,15 @@ server.registerTool('get_diagnostic_report', {
     builds: z.number().int().min(1).max(50).optional().describe('How many of the newest builds to search (default 20)'),
   },
 }, ({appId, logId, builds: n}) => run(async () => {
-  for (const crash of await crashesOf(appId, await recentBuilds(appId, n ?? 20))) {
-    const report = parseDiagnosticReport(crash.stack);
-    if (report?.logId === logId) {
-      return {build: crash.buildId, version: crash.version, homeyVersion: crash.homeyVersion, createdAt: crash.createdAt, ...report};
-    }
+  const {crashes, searchedBuilds, failures} = await crashesOf(appId, await recentBuilds(appId, n ?? 20));
+  const match = diagnosticReports(crashes).find((crash) => crash.report.logId === logId);
+  if (match) {
+    const {buildId: build, version, homeyVersion, createdAt, report} = match;
+    return {build, version, homeyVersion, createdAt, ...report};
   }
-  throw new Error(`No diagnostic report ${logId} in the newest ${n ?? 20} builds of ${appId}`);
+  const failed = failures.map((failure) => `${failure.build} (${failure.error})`).join(', ');
+  throw new Error(`No diagnostic report ${logId} in the ${searchedBuilds.length} builds of ${appId} that were searched`
+      + (failed ? `; it may be in one that could not be loaded: ${failed}` : ''));
 }));
 
 server.registerTool('get_install_stats', {
