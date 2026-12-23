@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {appFrame, BuildCrash, classify, groupCrashes, parseDiagnosticReport} from './crashes';
+import {appFrame, BuildCrash, classify, diagnosticReports, groupCrashes, parseDiagnosticReport} from './crashes';
 
 const report = [
   'Note: this log has been manually submitted by a user.',
@@ -95,4 +95,74 @@ test('groupCrashes merges errors that differ only in a device id, and skips repo
   );
   assert.match(groups[0].stack, /4c62e020/);
   assert.equal(groups[1].kind, 'crash');
+});
+
+const ownId = 'aaaaaaaa-0000-4000-8000-000000000001';
+const otherId = 'bbbbbbbb-0000-4000-8000-000000000002';
+
+const indented = (message: string[], stdout: string[], stderr: string[]) => [
+  'Note: this log has been manually submitted by a user.',
+  `    Log ID: ${ownId}`,
+  '',
+  '    User Message:',
+  ...message.map((line) => `    ${line}`),
+  '',
+  '    stdout:',
+  ...stdout.map((line) => `    ${line}`),
+  '',
+  '    stderr:',
+  ...stderr.map((line) => `    ${line}`),
+].join('\n');
+
+test('parseDiagnosticReport reads the indented report the API returns', () => {
+  const message = ['The lamp stays off.', '', `Log ID: ${otherId}`, 'Sorry for the long story.'];
+  const stack = indented(message, ['[log] started', '[log] ready'], ['Error: nope', '    at run (/app/app.js:1:1)']);
+
+  assert.deepEqual(parseDiagnosticReport(stack), {
+    logId: ownId,
+    userMessage: message.join('\n'),
+    stdout: '[log] started\n[log] ready',
+    stderr: 'Error: nope\n    at run (/app/app.js:1:1)',
+  });
+});
+
+test('parseDiagnosticReport treats n/a output as empty', () => {
+  const parsed = parseDiagnosticReport(indented(['Help'], ['n/a'], ['n/a']));
+  assert.equal(parsed?.stdout, '');
+  assert.equal(parsed?.stderr, '');
+});
+
+test('parseDiagnosticReport ignores section headers pasted into the message', () => {
+  const message = ['Earlier log:', '', 'stdout:', 'old output', '', 'stderr:', 'old error'];
+  const parsed = parseDiagnosticReport(indented(message, ['new output'], ['new error']));
+  assert.equal(parsed?.userMessage, message.join('\n'));
+  assert.equal(parsed?.stdout, 'new output');
+  assert.equal(parsed?.stderr, 'new error');
+});
+
+test('parseDiagnosticReport keeps unindented output lines as they are', () => {
+  const stack = indented(['Help'], ['first'], ['n/a']).replace('    first', '    first\nsecond\n    third');
+  assert.equal(parseDiagnosticReport(stack)?.stdout, 'first\nsecond\n    third');
+});
+
+test('parseDiagnosticReport never takes the Log ID from the message', () => {
+  const stack = indented([`Log ID: ${otherId}`], ['x'], ['n/a']).replace(`    Log ID: ${ownId}\n`, '');
+  assert.equal(parseDiagnosticReport(stack)?.logId, null);
+});
+
+test('parseDiagnosticReport copes with a very long log', () => {
+  const stdout = Array.from({length: 200_000}, (_, i) => `[log] line ${i}`);
+  const parsed = parseDiagnosticReport(indented(['Help'], stdout, ['n/a']));
+  assert.equal(parsed?.logId, ownId);
+  assert.equal(parsed?.stdout.split('\n').length, stdout.length);
+});
+
+test('diagnosticReports leaves out crashes and unhandled rejections', () => {
+  const reports = diagnosticReports([
+    entry(crash),
+    entry(indented(['old'], ['x'], ['n/a'])),
+    entry(unhandled('a', '1:1')),
+    entry(indented(['new'], ['x'], ['n/a']), {createdAt: '2024-02-01T00:00:00.000Z'}),
+  ]);
+  assert.deepEqual(reports.map((found) => found.report.userMessage), ['new', 'old']);
 });

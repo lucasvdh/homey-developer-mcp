@@ -9,6 +9,12 @@ export type CrashKind = 'diagnostic_report' | 'unhandled_rejection' | 'crash';
 const DIAGNOSTIC_HEADER = 'Note: this log has been manually submitted by a user.';
 const UNHANDLED_HEADER = 'Note: this e-mail is sent because an unhandledRejection occurred in your app.';
 
+// Reports indent these headers; the dashed form is accepted as well.
+const LOG_ID = /^[ \t]*Log ID:[ \t]*(\S+)/m;
+const MESSAGE_HEADER = /^[ \t]*User Message:[ \t]*$/;
+const STDOUT_HEADER = /^[ \t]*(?:stdout:|---- stdout ----)[ \t]*$/;
+const STDERR_HEADER = /^[ \t]*(?:stderr:|---- stderr ----)[ \t]*$/;
+
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
 
 export function classify(stack: string): CrashKind {
@@ -29,24 +35,49 @@ export interface DiagnosticReport {
 export function parseDiagnosticReport(stack: string): DiagnosticReport | null {
   if (classify(stack) !== 'diagnostic_report') return null;
 
-  const logId = /^Log ID:\s*(\S+)/m.exec(stack)?.[1] ?? null;
-  const stdoutAt = stack.indexOf('---- stdout ----');
-  const stderrAt = stack.indexOf('---- stderr ----');
+  const lines = stack.split(/\r?\n/);
+  // Last match: a user can paste an earlier report, headers and all, into the message.
+  const sectionAt = (header: RegExp) => lines.reduce(
+      (found, line, i) => header.test(line) && lines[i - 1]?.trim() === '' ? i : found, -1);
+  const stderrAt = sectionAt(STDERR_HEADER);
+  const stdoutAt = sectionAt(STDOUT_HEADER);
+  const end = (...at: number[]) => Math.min(...at.filter((i) => i >= 0), lines.length);
 
-  const messageAt = stack.indexOf('User Message:');
-  const messageEnd = [stdoutAt, stderrAt].filter((i) => i >= 0).sort((a, b) => a - b)[0] ?? stack.length;
-  const userMessage = messageAt >= 0
-      ? stack.slice(messageAt + 'User Message:'.length, messageEnd).trim()
-      : '';
+  const messageAt = lines.findIndex((line) => MESSAGE_HEADER.test(line));
+  // Only look above the message, so an id the user typed never wins over the report's own.
+  const preamble = lines.slice(0, end(messageAt, stdoutAt, stderrAt)).join('\n');
 
-  const section = (from: number, to: number) => from < 0 ? '' : stack.slice(from + 16, to < 0 || to < from ? stack.length : to).trim();
+  const section = (from: number, to: number) => {
+    if (from < 0) return '';
+    const text = dedent(lines.slice(from + 1, to));
+    return text === 'n/a' ? '' : text;
+  };
 
   return {
-    logId,
-    userMessage,
-    stdout: section(stdoutAt, stderrAt),
-    stderr: section(stderrAt, -1),
+    logId: LOG_ID.exec(preamble)?.[1] ?? null,
+    userMessage: section(messageAt, end(stdoutAt, stderrAt)),
+    stdout: section(stdoutAt, end(stderrAt > stdoutAt ? stderrAt : -1)),
+    stderr: section(stderrAt, lines.length),
   };
+}
+
+/** Removes the indentation the report puts around a section, only if every line has it. */
+function dedent(lines: string[]): string {
+  const filled = lines.filter((line) => line.trim() !== '');
+  if (filled.length === 0) return '';
+  const indent = /^[ \t]*/.exec(filled[0])![0];
+  const uniform = filled.every((line) => line.startsWith(indent));
+  if (!uniform) return lines.join('\n').trim();
+  return lines.map((line) => line.slice(indent.length)).join('\n').replace(/^\s*\n/, '').trimEnd();
+}
+
+export function diagnosticReports(crashes: BuildCrash[]): Array<BuildCrash & {report: DiagnosticReport}> {
+  return crashes
+      .flatMap((crash) => {
+        const report = parseDiagnosticReport(crash.stack);
+        return report ? [{...crash, report}] : [];
+      })
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
 /** The error itself, without the header Homey puts in front of unhandled rejections. */
