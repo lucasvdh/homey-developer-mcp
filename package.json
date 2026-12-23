@@ -1,6 +1,6 @@
 {
   "name": "homey-developer-mcp",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "MCP server for Homey app developers: crashes, diagnostic reports, builds and install stats of your own apps.",
   "keywords": [
     "homey",

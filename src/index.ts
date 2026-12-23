@@ -16,7 +16,7 @@ if (!token) {
 const allowWrite = ['1', 'true', 'yes'].includes((process.env.HOMEY_MCP_ALLOW_WRITE ?? '').trim().toLowerCase());
 
 const api = new AthomApi(token);
-const server = new McpServer({name: 'homey-developer', version: '0.1.0'});
+const server = new McpServer({name: 'homey-developer', version: '0.1.1'});
 
 function json(value: unknown) {
   return {content: [{type: 'text' as const, text: JSON.stringify(value, null, 2)}]};
