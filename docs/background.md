@@ -68,7 +68,7 @@ If no app frame is found, the whole stack (with ids replaced) is the key, so unr
 
 ### Builds to search
 
-Crash entries and reports are stored on the build the user was running. The tools look at the newest 5 builds by default (20 for `get_diagnostic_report`, which searches for one Log ID), and skip builds whose crash count is 0 to save requests.
+Crash entries and reports are stored on the build the user was running. The tools look at the newest 5 builds by default (20 for `get_diagnostic_report`, which searches for one Log ID). Every one of them is queried, five at a time: the `crashes` count of a build leaves out diagnostic reports, so it can't be used to skip builds. A build that fails to load is reported next to the results of the others.
 
 ### Configuration
 

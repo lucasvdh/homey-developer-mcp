@@ -6,7 +6,7 @@ An [MCP](https://modelcontextprotocol.io) server for Homey app developers. It gi
 
 | Tool | What it returns |
 |---|---|
-| `list_apps` | Your apps and those of your Developer Organizations: live/test version, installs, crash counts |
+| `list_apps` | Your apps and those of your Developer Organizations: live/test version, installs, crash counts (without diagnostic reports) |
 | `list_builds` | Builds of an app, newest first |
 | `get_crashes` | Crashes and unhandled rejections of the newest builds, grouped by error and app file/line, most frequent first |
 | `list_diagnostic_reports` | Reports users submitted with *Create diagnostics report*, with their message and a stderr preview |
@@ -36,7 +36,7 @@ Athom returns crashes, unhandled rejections and user-submitted diagnostic report
 
 Homey groups crashes by their exact stack, so an error that mentions a device id gets a separate group per device. `get_crashes` regroups by error message (with ids replaced by `<id>`) and the first stack frame in your app's own code, so the counts add up per actual bug.
 
-A report or crash is stored on the build the user was running. The tools look at the newest 5 builds by default; pass `builds` or `buildId` to look further back.
+A report or crash is stored on the build the user was running. `get_crashes` and `list_diagnostic_reports` look at the newest 5 builds by default (pass `builds` or `buildId` to look further back), `get_diagnostic_report` at the newest 20. The `crashes` count of a build does not include diagnostic reports, so every one of those builds is queried. Builds that fail to load are listed under `failures`.
 
 **Website:** [lucasvdh.github.io/homey-developer-mcp](https://lucasvdh.github.io/homey-developer-mcp/)
 
